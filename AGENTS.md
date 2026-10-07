@@ -104,7 +104,7 @@ src/
 - Async/await over callbacks
 - Resolve paths relative to config file location
 - API keys via environment variables (never hardcode)
-- Sequential translation processing (no parallel API calls)
+- Run the translation chain sequentially; run AI refinement with at most `refiner.concurrency` requests in flight (default 8)
 - Create files/directories automatically as needed
 
 ## Commands

@@ -8,3 +8,4 @@ export {
   replaceLanguagePlaceholder,
   fileExists,
 } from "./fs.js";
+export { forEachConcurrently } from "./concurrency.js";

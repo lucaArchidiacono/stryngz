@@ -72,6 +72,11 @@ Guidelines:
 - Return ONLY the translated text, nothing else - no explanations, no quotes, just the translation`;
 
 /**
+ * Default number of refinement requests in flight
+ */
+export const DEFAULT_REFINER_CONCURRENCY = 8;
+
+/**
  * Get the environment variable name for an AI provider's API key
  */
 export function getAIProviderEnvKey(provider: AIProviderName): string {
@@ -127,5 +132,6 @@ export function resolveRefinerConfig(
     model: config.model,
     apiKey: config.apiKey ?? process.env[envKey] ?? "",
     systemPrompt: config.systemPrompt ?? DEFAULT_AI_SYSTEM_PROMPT,
+    concurrency: config.concurrency ?? DEFAULT_REFINER_CONCURRENCY,
   };
 }

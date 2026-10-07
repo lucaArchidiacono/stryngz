@@ -115,6 +115,8 @@ export interface RefinerConfig {
   apiKey?: string;
   /** System prompt for the AI refiner */
   systemPrompt?: string;
+  /** Maximum number of refinement requests in flight (default: 8) */
+  concurrency?: number;
 }
 
 export interface ResolvedRefinerConfig {
@@ -122,6 +124,7 @@ export interface ResolvedRefinerConfig {
   model: string;
   apiKey: string;
   systemPrompt: string;
+  concurrency: number;
 }
 
 // --- Main config ---

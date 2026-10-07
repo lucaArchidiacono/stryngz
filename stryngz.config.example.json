@@ -25,6 +25,7 @@
   "refiner": {
     "provider": "openai",
     "model": "gpt-4o-mini",
+    "concurrency": 8,
     "systemPrompt": "You are a professional translator and localization expert. Refine the following translations to ensure they are accurate, natural, and culturally appropriate for the target audience. Pay special attention to idiomatic expressions, context, and tone. Provide the refined translations in the same format as the input."
   }
 }

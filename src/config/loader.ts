@@ -188,6 +188,15 @@ function validateConfig(config: StryngzConfig): void {
     if (!config.refiner.model) {
       throw new Error("Config error: 'refiner.model' is required");
     }
+    if (
+      config.refiner.concurrency !== undefined &&
+      (!Number.isInteger(config.refiner.concurrency) ||
+        config.refiner.concurrency < 1)
+    ) {
+      throw new Error(
+        "Config error: 'refiner.concurrency' must be a positive integer",
+      );
+    }
   }
 }
 
