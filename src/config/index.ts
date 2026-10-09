@@ -14,6 +14,7 @@ export type {
   ResolvedTranslationConfig,
   RefinerConfig,
   ResolvedRefinerConfig,
+  GlossaryEntry,
   StryngzConfig,
   ResolvedStryngzConfig,
 } from "./types.js";

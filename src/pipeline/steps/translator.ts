@@ -207,7 +207,7 @@ export class TranslationStep implements PipelineStep {
         default: {
           // AI provider
           const aiConfig = entry as ResolvedAITranslationConfig;
-          const service = new AIService(aiConfig);
+          const service = new AIService(aiConfig, config.glossary);
           if (service.isConfigured()) {
             services.push({
               service,

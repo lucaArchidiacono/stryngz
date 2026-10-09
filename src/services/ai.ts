@@ -4,6 +4,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createMistral } from "@ai-sdk/mistral";
 import type {
+  GlossaryEntry,
   ResolvedAITranslationConfig,
   ResolvedRefinerConfig,
 } from "../config/types.js";
@@ -28,9 +29,11 @@ export interface AIResult {
  */
 export class AIService {
   private config: AIServiceConfig;
+  private glossary: GlossaryEntry[];
 
-  constructor(config: AIServiceConfig) {
+  constructor(config: AIServiceConfig, glossary: GlossaryEntry[] = []) {
     this.config = config;
+    this.glossary = glossary;
   }
 
   /**
@@ -67,7 +70,7 @@ export class AIService {
 
       const result = await generateText({
         model,
-        system: this.config.systemPrompt,
+        system: this.buildSystemPrompt(targetLanguage),
         prompt,
       });
 
@@ -121,6 +124,28 @@ export class AIService {
       default:
         throw new Error(`Unknown AI provider: ${provider}`);
     }
+  }
+
+  /**
+   * Append the glossary terms for the target language to the system prompt
+   */
+  private buildSystemPrompt(targetLanguage: string): string {
+    const terms = this.glossary.flatMap(({ term, note, translations }) => {
+      const translation = translations[targetLanguage];
+      if (!translation) {
+        return [];
+      }
+      return [`- ${term}${note ? ` (${note})` : ""}: ${translation}`];
+    });
+
+    if (terms.length === 0) {
+      return this.config.systemPrompt;
+    }
+
+    return `${this.config.systemPrompt}
+
+Glossary: translate each term below with exactly the given target term, the same in every string, inflected as the grammar needs and capitalized at the start of a string.
+${terms.join("\n")}`;
   }
 
   /**

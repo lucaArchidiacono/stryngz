@@ -96,6 +96,9 @@ src/
 | Translation provider fails | Try next provider in chain, skip entry if all fail |
 | Translation failed | Do NOT write to target (no placeholder values) |
 | AI API error | Mark failed, skip entry |
+| Glossary configured | Append the target language's terms to the AI translator and refiner system prompt |
+| Glossary entry has no term for the target language | Leave it out of that language's prompt |
+| Glossary with DeepL or Google Translate | Ignored; only AI steps read it |
 | Dry-run mode | Log all changes, write nothing |
 
 ## Conventions
@@ -106,6 +109,22 @@ src/
 - API keys via environment variables (never hardcode)
 - Run the translation chain sequentially; run AI refinement with at most `refiner.concurrency` requests in flight (default 8)
 - Create files/directories automatically as needed
+
+## Glossary
+
+`glossary` lists source terms with the exact target term per language. Every AI call gets all entries for its target language, not only terms found in the string, so compounds and inflected forms stay covered.
+
+```json
+"glossary": [
+  {
+    "term": "Startseite",
+    "note": "the Home tab",
+    "translations": { "en": "Home", "fr": "Accueil" }
+  }
+]
+```
+
+`note` says which sense of the term is meant. A language code that is not in `targetLanguages` logs a warning.
 
 ## Commands
 

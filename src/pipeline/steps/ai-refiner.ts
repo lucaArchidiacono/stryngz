@@ -30,7 +30,7 @@ export class AIRefinerStep implements PipelineStep {
       return context;
     }
 
-    const service = new AIService(config.refiner);
+    const service = new AIService(config.refiner, config.glossary);
 
     if (!service.isConfigured()) {
       logger.warn("AI refiner API key not configured, skipping AI refinement step");

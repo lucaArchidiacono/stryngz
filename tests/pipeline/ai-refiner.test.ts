@@ -32,6 +32,7 @@ function createConfig(concurrency: number): ResolvedStryngzConfig {
       systemPrompt: "",
       concurrency,
     },
+    glossary: [],
   };
 }
 

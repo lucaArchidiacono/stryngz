@@ -127,6 +127,20 @@ export interface ResolvedRefinerConfig {
   concurrency: number;
 }
 
+// --- Glossary ---
+
+/**
+ * A source term with the exact translation to use in each target language
+ */
+export interface GlossaryEntry {
+  /** Term in the source language */
+  term: string;
+  /** Which sense of the term is meant (e.g., "the Home tab") */
+  note?: string;
+  /** Target term per target language code */
+  translations: Record<string, string>;
+}
+
 // --- Main config ---
 
 /**
@@ -151,15 +165,21 @@ export interface StryngzConfig {
   translations: TranslationConfig[];
   /** Optional AI refiner to improve translations after the translation chain */
   refiner?: RefinerConfig;
+  /** Terms the AI translator and refiner must translate exactly as given */
+  glossary?: GlossaryEntry[];
 }
 
 /**
  * Resolved configuration with all defaults applied
  */
 export interface ResolvedStryngzConfig
-  extends Omit<StryngzConfig, "extractPattern" | "translations" | "refiner"> {
+  extends Omit<
+    StryngzConfig,
+    "extractPattern" | "translations" | "refiner" | "glossary"
+  > {
   exclude: string[];
   extractPattern: RegExp;
   translations: ResolvedTranslationConfig[];
   refiner?: ResolvedRefinerConfig;
+  glossary: GlossaryEntry[];
 }

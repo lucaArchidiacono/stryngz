@@ -4,6 +4,7 @@ import type {
   StryngzConfig,
   ResolvedStryngzConfig,
   TranslationConfig,
+  GlossaryEntry,
   MachineTranslationProviderName,
   AIProviderName,
 } from "./types.js";
@@ -127,6 +128,48 @@ function validateTranslationEntry(
 }
 
 /**
+ * Validate the optional glossary
+ */
+function validateGlossary(
+  glossary: GlossaryEntry[],
+  targetLanguages: string[],
+): void {
+  if (!Array.isArray(glossary)) {
+    throw new Error("Config error: 'glossary' must be an array");
+  }
+
+  glossary.forEach((entry, index) => {
+    if (typeof entry?.term !== "string" || !entry.term.trim()) {
+      throw new Error(`Config error: glossary[${index}] must have a 'term'`);
+    }
+
+    if (entry.note !== undefined && typeof entry.note !== "string") {
+      throw new Error(`Config error: glossary[${index}].note must be a string`);
+    }
+
+    const { translations } = entry;
+    if (
+      typeof translations !== "object" ||
+      translations === null ||
+      Array.isArray(translations) ||
+      Object.values(translations).some((value) => typeof value !== "string")
+    ) {
+      throw new Error(
+        `Config error: glossary[${index}].translations must map language codes to strings`,
+      );
+    }
+
+    for (const language of Object.keys(translations)) {
+      if (!targetLanguages.includes(language)) {
+        logger.warn(
+          `glossary[${index}] ('${entry.term}') translates into '${language}', which is not a target language`,
+        );
+      }
+    }
+  });
+}
+
+/**
  * Validate the raw config
  */
 function validateConfig(config: StryngzConfig): void {
@@ -198,6 +241,10 @@ function validateConfig(config: StryngzConfig): void {
       );
     }
   }
+
+  if (config.glossary !== undefined) {
+    validateGlossary(config.glossary, config.targetLanguages);
+  }
 }
 
 /**
@@ -212,5 +259,6 @@ function resolveConfig(config: StryngzConfig): ResolvedStryngzConfig {
       : DEFAULT_EXTRACT_PATTERN,
     translations: config.translations.map(resolveTranslationConfig),
     refiner: config.refiner ? resolveRefinerConfig(config.refiner) : undefined,
+    glossary: config.glossary ?? [],
   };
 }
