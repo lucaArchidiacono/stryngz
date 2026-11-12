@@ -1,43 +1,45 @@
 {
   "sourceLanguage": "en",
-  "targetLanguages": ["de", "fr", "es", "it"],
+  "targetLanguages": ["de-CH", "fr", "it"],
   "source": {
     "path": "./locales/en/Localizable.strings",
     "type": "strings"
   },
   "outputs": [
-    {
-      "type": "strings",
-      "path": "./locales/{lang}/Localizable.strings"
-    },
-    {
-      "type": "json",
-      "path": "./locales/{lang}/Localizable.json"
-    }
+    { "type": "strings", "path": "./locales/{lang}/Localizable.strings" },
+    { "type": "json", "path": "./locales/{lang}/Localizable.json" }
   ],
   "include": ["./src/**/*.{ts,tsx,js,jsx}"],
   "exclude": ["**/node_modules/**", "**/dist/**", "**/build/**"],
-  "extractPattern": "tr\\(\\s*\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"\\s*\\)",
+  "extractPattern": "tr\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*\\)",
   "translations": [
-    { "provider": "deepl", "formality": "default" },
-    { "provider": "google-translate" }
+    { "provider": "deepl", "formality": "prefer_less" },
+    { "provider": "google-translate" },
+    { "provider": "openrouter", "model": "google/gemini-3.8-flash" }
   ],
   "refiner": {
-    "provider": "openai",
-    "model": "gpt-4o-mini",
+    "model": "anthropic/claude-haiku-5.5",
+    "batchSize": 25,
     "concurrency": 8,
-    "systemPrompt": "You are a professional translator and localization expert. Refine the following translations to ensure they are accurate, natural, and culturally appropriate for the target audience. Pay special attention to idiomatic expressions, context, and tone. Provide the refined translations in the same format as the input."
+    "reasoning": "low"
   },
-  "glossary": [
-    {
-      "term": "Settings",
-      "note": "the app's settings screen",
-      "translations": {
-        "de": "Einstellungen",
-        "fr": "Réglages",
-        "es": "Ajustes",
-        "it": "Impostazioni"
+  "context": {
+    "description": "Budgeting app for young adults in Switzerland. Users track expenses and set monthly budgets.",
+    "tone": "Friendly, clear and concise. Address the user informally.",
+    "instructions": "Button labels should stay short.",
+    "glossary": [
+      { "term": "Budget", "translations": { "de": "Budget", "fr": "budget", "it": "budget" } },
+      {
+        "term": "Wallet",
+        "note": "where the user keeps track of their money",
+        "translations": { "de-CH": "Portemonnaie", "fr": "porte-monnaie", "it": "portafoglio" }
       }
-    }
-  ]
+    ],
+    "doNotTranslate": ["Stryngz", "Pro"],
+    "languageNotes": {
+      "de-CH": "Swiss Standard German: always write ss instead of ß.",
+      "fr": "Use the informal tu."
+    },
+    "codeSnippets": { "linesAround": 5, "maxPerString": 2 }
+  }
 }

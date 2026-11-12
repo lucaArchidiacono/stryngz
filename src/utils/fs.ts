@@ -1,64 +1,36 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, resolve, isAbsolute } from "path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, basename, join } from "node:path";
+import { decodeText } from "./text.js";
 
-/**
- * Ensure a directory exists, creating it if necessary
- */
-export function ensureDir(dirPath: string): void {
-  if (!existsSync(dirPath)) {
-    mkdirSync(dirPath, { recursive: true });
+export async function readTextFile(path: string): Promise<string | undefined> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await readFile(path);
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    return decodeText(bytes);
+  } catch {
+    throw new Error(`${path} is not valid UTF-8 or UTF-16 text`);
   }
 }
 
-/**
- * Ensure the parent directory of a file exists
- */
-export function ensureParentDir(filePath: string): void {
-  const parentDir = dirname(filePath);
-  ensureDir(parentDir);
-}
-
-/**
- * Read a file as UTF-8 string, returns null if file doesn't exist
- */
-export function readFileOrNull(filePath: string): string | null {
-  if (!existsSync(filePath)) {
-    return null;
+// Writes a temporary file and renames it, so an interrupted run never leaves a half-written file.
+export async function writeTextFile(path: string, content: string): Promise<void> {
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true });
+  const temporary = join(directory, `.${basename(path)}.${process.pid}.tmp`);
+  try {
+    await writeFile(temporary, content, "utf-8");
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
   }
-  return readFileSync(filePath, "utf-8");
 }
 
-/**
- * Write content to a file, creating parent directories if needed
- */
-export function writeFileSafe(filePath: string, content: string): void {
-  ensureParentDir(filePath);
-  writeFileSync(filePath, content, "utf-8");
-}
-
-/**
- * Resolve a path relative to a base directory
- */
-export function resolvePath(path: string, baseDir: string): string {
-  if (isAbsolute(path)) {
-    return path;
-  }
-  return resolve(baseDir, path);
-}
-
-/**
- * Replace {lang} placeholder in a path with the actual language code
- */
-export function replaceLanguagePlaceholder(
-  pathPattern: string,
-  language: string
-): string {
-  return pathPattern.replace(/\{lang\}/g, language);
-}
-
-/**
- * Check if a file exists
- */
-export function fileExists(filePath: string): boolean {
-  return existsSync(filePath);
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
 }

@@ -1,51 +1,28 @@
-import { describe, it, expect } from "vitest";
-import { forEachConcurrently } from "../../src/utils/concurrency.js";
+import { describe, expect, it } from "vitest";
+import { chunkByBudget, mapWithConcurrency } from "../../src/utils/concurrency.js";
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-describe("forEachConcurrently", () => {
-  it("should run the task for every item", async () => {
-    const seen: number[] = [];
-
-    await forEachConcurrently([1, 2, 3, 4, 5], 2, async (item) => {
-      await tick();
-      seen.push(item);
-    });
-
-    expect(seen.sort()).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  it("should never exceed the limit of tasks in flight", async () => {
+describe("mapWithConcurrency", () => {
+  it("runs at most `limit` calls at once and keeps the order of the input", async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-
-    await forEachConcurrently(Array.from({ length: 20 }, (_, i) => i), 3, async () => {
+    const results = await mapWithConcurrency([30, 10, 20, 0, 15], 2, async (delay, index) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await tick();
+      await new Promise((resolve) => setTimeout(resolve, delay / 10));
       inFlight--;
+      return `${index}:${delay}`;
     });
 
-    expect(maxInFlight).toBe(3);
+    expect(results).toEqual(["0:30", "1:10", "2:20", "3:0", "4:15"]);
+    expect(maxInFlight).toBe(2);
   });
+});
 
-  it("should handle a limit larger than the item count", async () => {
-    const seen: string[] = [];
-
-    await forEachConcurrently(["a", "b"], 10, async (item) => {
-      seen.push(item);
-    });
-
-    expect(seen).toEqual(["a", "b"]);
-  });
-
-  it("should resolve without calling the task for no items", async () => {
-    let calls = 0;
-
-    await forEachConcurrently([], 4, async () => {
-      calls++;
-    });
-
-    expect(calls).toBe(0);
+describe("chunkByBudget", () => {
+  it("limits batches by item count and size, giving an oversized item a batch of its own", () => {
+    const size = (text: string) => text.length;
+    expect(chunkByBudget(["a", "b", "c", "d", "e"], 2, 100, size)).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+    expect(chunkByBudget(["aaa", "bbb", "ccc"], 10, 6, size)).toEqual([["aaa", "bbb"], ["ccc"]]);
+    expect(chunkByBudget(["a", "bbbbbbbb", "c"], 10, 4, size)).toEqual([["a"], ["bbbbbbbb"], ["c"]]);
   });
 });
