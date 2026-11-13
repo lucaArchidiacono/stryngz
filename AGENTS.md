@@ -216,7 +216,10 @@ bun run test                    # vitest (watch)
 bun run test:run                # vitest once (CI)
 bun run typecheck               # tsc over src and tests
 bun run build                   # bundle to dist/index.js (Node)
+bun audit --audit-level=high    # advisories in bun.lock; CI fails on high or critical
 ```
+
+Add a dependency only when it is needed, and pick a version that is at least a week old (`bun add --minimum-release-age=604800 …`): compromised releases are usually pulled within days.
 
 Integration tests against real APIs are skipped unless their key is set. Vitest does not read `.env`, so pass it explicitly: `node --env-file=.env node_modules/.bin/vitest run tests/translation/google-translate.integration.test.ts`.
 

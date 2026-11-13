@@ -36,6 +36,10 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Check dependencies for known vulnerabilities and malware
+        if: steps.version-check.outputs.skip == 'false'
+        run: bun audit --audit-level=high
+
       - name: Install dependencies
         if: steps.version-check.outputs.skip == 'false'
         run: bun install --frozen-lockfile
