@@ -227,3 +227,67 @@ describe("runSync", () => {
     );
   });
 });
+
+describe("runSync with several catalogs", () => {
+  let temp: Awaited<ReturnType<typeof createTempProject>>;
+  let createServices: ReturnType<typeof vi.fn<() => Promise<TranslationServices>>>;
+
+  const config = {
+    sourceLanguage: "en",
+    targetLanguages: ["de"],
+    catalogs: [
+      {
+        source: { path: "./app/en.json", type: "json" },
+        outputs: [{ type: "json", path: "./app/{lang}.json" }],
+        include: ["src/**/*.ts"],
+      },
+      {
+        source: { path: "./intents/en.lproj/Localizable.strings", type: "strings" },
+        outputs: [{ type: "strings", path: "./intents/{lang}.lproj/Localizable.strings" }],
+        include: ["ios/**/*.swift"],
+        extractPattern: String.raw`Summary\(\s*"((?:[^"\\\n]|\\.)*)"`,
+        keyReplacements: [{ pattern: String.raw`\\\(\\\.\$(\w+)\)`, replacement: "${$1}" }],
+      },
+    ],
+    translations: [{ provider: "deepl" }],
+  };
+
+  const sync = (): Promise<SyncReport> =>
+    runSync(
+      createProject(parseConfig(config), temp.path("stryngz.config.json")),
+      { dryRun: false },
+      { logger: createSilentLogger(), createTranslationServices: createServices },
+    );
+
+  beforeEach(async () => {
+    temp = await createTempProject();
+    await temp.write("src/app.ts", '_("Hello");');
+    await temp.write("ios/OpenIntent.swift", String.raw`Summary("Open \(\.$target)")`);
+    createServices = vi.fn(async () => ({ chain: new TranslationChain([new FakeTranslator("DeepL", prefixWithLanguage)]), aiUsage: () => [] }));
+  });
+
+  afterEach(async () => {
+    await temp.remove();
+  });
+
+  it("writes each catalog's keys to its own files and creates the services once", async () => {
+    const report = await sync();
+
+    expect(JSON.parse(await temp.read("app/de.json"))).toEqual({ Hello: "[de] Hello" });
+    expect(await temp.read("intents/en.lproj/Localizable.strings")).toBe('"Open ${target}" = "Open ${target}";\n');
+    expect(await temp.read("intents/de.lproj/Localizable.strings")).toBe('"Open ${target}" = "[de] Open ${target}";\n');
+    expect(createServices).toHaveBeenCalledOnce();
+    expect(report.keysInCode).toBe(2);
+    expect(report.languages).toEqual([
+      { language: "de", missing: 2, translated: 2, byProvider: { DeepL: 2 }, adjustedByAi: 0, failed: [], refinementSkipped: [] },
+    ]);
+  });
+
+  it("stops before calling any API or writing anything when a later catalog's file is malformed", async () => {
+    await temp.write("intents/de.lproj/Localizable.strings", '"Open ${target}" = "Öffnen"\n');
+
+    await expect(sync()).rejects.toThrow(/Cannot read intents\/de\.lproj\/Localizable\.strings/);
+    expect(createServices).not.toHaveBeenCalled();
+    expect(await temp.exists("app/en.json")).toBe(false);
+  });
+});

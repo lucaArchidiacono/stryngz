@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findConfigFile, loadProject, outputPathFor } from "../../src/config/load.js";
+import { findConfigFile, loadProject, outputPathFor, sourcePathFor } from "../../src/config/load.js";
 import { ConfigError } from "../../src/config/parse.js";
 import { createTempProject } from "../helpers.js";
 
@@ -27,8 +27,9 @@ describe("loadProject", () => {
     await project.write("app/stryngz.config.json", JSON.stringify(config));
     const loaded = await loadProject(project.path("app/stryngz.config.json"));
 
-    expect(loaded.sourcePath).toBe(project.path("app/locales/en.strings"));
-    expect(outputPathFor(loaded, loaded.config.outputs[0], "de")).toBe(project.path("app/locales/de.json"));
+    const [catalog] = loaded.config.catalogs;
+    expect(sourcePathFor(loaded, catalog)).toBe(project.path("app/locales/en.strings"));
+    expect(outputPathFor(loaded, catalog.outputs[0], "de")).toBe(project.path("app/locales/de.json"));
   });
 
   it("finds the config in a parent directory", async () => {

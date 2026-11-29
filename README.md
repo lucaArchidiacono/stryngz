@@ -27,7 +27,7 @@ npx stryngz sync             # translate and write the files
 
 `stryngz sync` runs these steps:
 
-1. **Scan** the files matched by `include` for keys. By default it finds `_("…")`, `_('…')` and `` _(`…`) ``. Set `extractPattern` for other code, such as `R.string.name` on Android.
+1. **Scan** the files matched by `include` for keys. By default it finds `_("…")`, `_('…')` and `` _(`…`) ``. Set `extractPattern` for other code, such as `R.string.name` on Android. A key must be static: `` _(`Hi ${name}`) `` and Swift's `_("Hi \(name)")` are skipped with a warning.
 2. **Update the source file.** A key found in the code but missing from the source file is added, with the key as its value.
 3. **Find what's missing.** A source string with no translation in a target language, or an empty one, gets translated. Existing translations are never changed, and keys that are no longer used are kept.
 4. **Translate** with the providers in `translations`, in order. When a provider fails, or its translation breaks a placeholder (`%@`, `%1$d`, `{name}`) or a tag (`<b>`), the next one is tried.
@@ -69,11 +69,41 @@ If a localization file can't be parsed, the run stops before any API call and wr
 | `outputs` | The files to write for each language. `{lang}` becomes the language code and `{lang:android}` the Android folder name (`pt-BR` → `pt-rBR`). `sourceLanguagePath` replaces `path` for the source language. |
 | `include`, `exclude` | Globs of the code to scan. |
 | `extractPattern` | A regular expression that finds keys in code. The first capture group that matches, or a group named `key`, is the key. |
+| `keyReplacements` | Regular expression replacements, `{ "pattern", "replacement" }`, applied in order to each key as written in the code, before its escapes are decoded. See [Several catalogs](#several-catalogs). |
 | `translations` | The providers, tried in order: `deepl` (optional `formality`), `google-translate` and `openrouter` (with a `model`). |
 | `refiner` | The optional AI review: `model` (an OpenRouter model ID), `batchSize`, `concurrency`, `reasoning`, `temperature`. |
 | `context` | What the AI knows about your app: `description`, `tone`, `instructions`, `glossary`, `doNotTranslate`, `languageNotes` (rules for one language) and `codeSnippets`. |
 
 To find a model ID, run `npx stryngz models --search "claude haiku"` or `npx stryngz models --category translation`.
+
+### Several catalogs
+
+When some keys belong in other files, for example a second string table that is found with another pattern, list each set of keys in `catalogs`. A catalog has its own `source`, `outputs`, `include`, `exclude`, `extractPattern` and `keyReplacements`; the languages, providers, refiner and context are shared. Every catalog is scanned and loaded before anything is translated.
+
+```json
+{
+  "sourceLanguage": "en",
+  "targetLanguages": ["de", "fr"],
+  "catalogs": [
+    {
+      "source": { "path": "./App/en.lproj/Localizable.strings", "type": "strings" },
+      "outputs": [{ "type": "strings", "path": "./App/{lang}.lproj/Localizable.strings" }],
+      "include": ["./App/**/*.swift"],
+      "extractPattern": "tr\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*\\)"
+    },
+    {
+      "source": { "path": "./App/en.lproj/Summaries.strings", "type": "strings" },
+      "outputs": [{ "type": "strings", "path": "./App/{lang}.lproj/Summaries.strings" }],
+      "include": ["./App/**/*.swift"],
+      "extractPattern": "Summary\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"",
+      "keyReplacements": [{ "pattern": "\\\\\\(\\\\\\.\\$(\\w+)\\)", "replacement": "${$1}" }]
+    }
+  ],
+  "translations": [{ "provider": "deepl" }]
+}
+```
+
+Here `keyReplacements` turns the Swift interpolation in `Summary("Open \(\.$target)")` into the key `Open ${target}`. An interpolation that no replacement turns into a placeholder is skipped with a warning. A config without `catalogs` is one catalog, with its options at the top level.
 
 ### Android
 

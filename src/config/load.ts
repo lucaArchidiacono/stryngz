@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { readTextFile } from "../utils/fs.js";
 import { ConfigError, parseConfig } from "./parse.js";
 import { outputPathTemplate } from "./paths.js";
-import type { Config, OutputConfig } from "./schema.js";
+import type { CatalogConfig, Config, OutputConfig } from "./schema.js";
 
 export const CONFIG_FILE_NAME = "stryngz.config.json";
 
@@ -11,7 +11,6 @@ export interface Project {
   configPath: string;
   rootDir: string;
   config: Config;
-  sourcePath: string;
 }
 
 export function findConfigFile(startDir: string = process.cwd()): string | undefined {
@@ -45,8 +44,11 @@ export async function loadProject(configPath?: string): Promise<Project> {
 }
 
 export function createProject(config: Config, configPath: string): Project {
-  const rootDir = dirname(resolve(configPath));
-  return { configPath: resolve(configPath), rootDir, config, sourcePath: resolve(rootDir, config.source.path) };
+  return { configPath: resolve(configPath), rootDir: dirname(resolve(configPath)), config };
+}
+
+export function sourcePathFor(project: Project, catalog: CatalogConfig): string {
+  return resolve(project.rootDir, catalog.source.path);
 }
 
 export function outputPathFor(project: Project, output: OutputConfig, language: string): string {

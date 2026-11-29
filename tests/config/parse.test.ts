@@ -27,8 +27,16 @@ function problemsOf(raw: unknown): string[] {
 describe("parseConfig", () => {
   it("applies defaults", () => {
     const config = parseConfig(minimal());
-    expect(config.exclude).toEqual(DEFAULT_EXCLUDE);
-    expect(config.extractPattern).toBe(DEFAULT_EXTRACT_PATTERN);
+    expect(config.catalogs).toEqual([
+      {
+        source: { path: "./en.strings", type: "strings" },
+        outputs: [{ type: "strings", path: "./{lang}.strings" }],
+        include: ["src/**/*.ts"],
+        exclude: DEFAULT_EXCLUDE,
+        extractPattern: DEFAULT_EXTRACT_PATTERN,
+        keyReplacements: [],
+      },
+    ]);
     expect(config.translations).toEqual([{ provider: "deepl", formality: "default" }]);
     expect(config.context).toEqual({ glossary: [], doNotTranslate: [], languageNotes: {}, codeSnippets: { linesAround: 5, maxPerString: 2 } });
   });
@@ -92,6 +100,49 @@ describe("parseConfig", () => {
       'targetLanguages[4]: must be a language code such as "de", "pt-BR" or "zh-Hans"',
       'targetLanguages[1]: "EN" is the source language',
       'targetLanguages[3]: "de-de" is listed twice',
+    ]);
+  });
+
+  it("accepts several catalogs that share the languages, providers and context", () => {
+    const { source, outputs, include, ...shared } = minimal();
+    const config = parseConfig({
+      ...shared,
+      catalogs: [
+        { source, outputs, include },
+        {
+          source: { path: "./intents/en.strings", type: "strings" },
+          outputs: [{ type: "strings", path: "./intents/{lang}.strings" }],
+          include: ["App/**/*.swift"],
+          extractPattern: String.raw`Summary\(\s*"([^"]*)"`,
+          keyReplacements: [{ pattern: String.raw`\\\(\\\.\$(\w+)\)`, replacement: "${$1}" }],
+        },
+      ],
+    });
+
+    expect(config.catalogs.map((catalog) => catalog.source.path)).toEqual(["./en.strings", "./intents/en.strings"]);
+    expect(config.catalogs[0]).toMatchObject({ exclude: DEFAULT_EXCLUDE, extractPattern: DEFAULT_EXTRACT_PATTERN, keyReplacements: [] });
+    expect(config).not.toHaveProperty("source");
+  });
+
+  it("reports catalog problems with their path, and catalog options left at the top level", () => {
+    const { source, outputs, include, ...shared } = minimal();
+    expect(
+      problemsOf({
+        ...shared,
+        include,
+        catalogs: [
+          { source, outputs, include },
+          { source, outputs, include: [], keyReplacements: [{ pattern: "(", replacement: "" }] },
+        ],
+      }),
+    ).toEqual([
+      "catalogs[1].include: must contain at least one glob pattern",
+      "catalogs[1].keyReplacements[0].pattern: is not a valid regular expression",
+      'include: set it in each entry of "catalogs"',
+    ]);
+    expect(problemsOf({ ...shared, catalogs: [{ source, outputs, include }, { source, outputs, include }] })).toEqual([
+      "catalogs[1].source.path: is the source of more than one catalog",
+      "catalogs[1].outputs[0].path: is used by more than one output",
     ]);
   });
 

@@ -1,12 +1,14 @@
 import { relative } from "node:path";
 import type { RefineGroup, RefineItem, RefineOutcome } from "../ai/refiner.js";
-import { outputPathFor, type Project } from "../config/load.js";
-import { scanSourceCode } from "../extraction/scan.js";
+import { outputPathFor, sourcePathFor, type Project } from "../config/load.js";
+import type { CatalogConfig } from "../config/schema.js";
+import { scanSourceCode, type CodeScan } from "../extraction/scan.js";
 import type { CodeSnippet } from "../extraction/snippet.js";
 import { isValidResourceName } from "../formats/android-text.js";
 import { FormatParseError, getCodec, type Entry, type FileType, type LocalizationDocument } from "../formats/index.js";
 import type { ChainResult } from "../translation/chain.js";
 import { readTextFile, writeTextFile } from "../utils/fs.js";
+import type { Logger } from "../utils/logger.js";
 import { plural, truncate } from "../utils/text.js";
 import {
   addMissingSourceKeys,
@@ -25,6 +27,7 @@ import type {
   SyncDependencies,
   SyncOptions,
   SyncReport,
+  TranslationServices,
 } from "./types.js";
 
 interface LoadedFile {
@@ -41,83 +44,75 @@ interface LanguagePlan {
   missing: Entry[];
 }
 
+interface CatalogPlan {
+  scan: CodeScan;
+  source: LoadedFile;
+  sourceLanguageFiles: LoadedFile[];
+  sourceSync: { entries: Entry[]; added: string[] };
+  sourceEntries: Map<string, Entry>;
+  languages: LanguagePlan[];
+}
+
+interface RunContext {
+  project: Project;
+  log: Logger;
+  warn(message: string): void;
+  display(path: string): string;
+}
+
 export async function runSync(project: Project, options: SyncOptions, deps: SyncDependencies): Promise<SyncReport> {
   const { config } = project;
   const log = deps.logger;
   const warnings: string[] = [];
-  const warn = (message: string) => {
-    warnings.push(message);
-    log.warn(message);
-  };
-  const display = (path: string) => relative(project.rootDir, path) || path;
-  const load = (path: string, type: FileType) => loadFile(path, type, display, warn);
-  const loadOutputs = async (language: string): Promise<LoadedFile[]> => {
-    const files: LoadedFile[] = [];
-    for (const output of config.outputs) {
-      const path = outputPathFor(project, output, language);
-      // The source file is updated separately.
-      if (path !== project.sourcePath) files.push(await load(path, output.type));
-    }
-    return files;
+  const run: RunContext = {
+    project,
+    log,
+    warn: (message) => {
+      warnings.push(message);
+      log.warn(message);
+    },
+    display: (path) => relative(project.rootDir, path) || path,
   };
 
-  // 1. Scan
-  const scan = await scanSourceCode({
-    rootDir: project.rootDir,
-    include: config.include,
-    exclude: config.exclude,
-    pattern: config.extractPattern,
-    snippets: config.context.codeSnippets,
-  });
-  log.info(`Scanned ${plural(scan.fileCount, "file")}, found ${plural(scan.keys.size, "key")}`);
-  for (const skipped of scan.skipped) warn(`${skipped.file}:${skipped.line}: skipped ${skipped.reason}`);
-  for (const { file, error } of scan.unreadable) warn(`${file}: could not be read (${error})`);
-
-  // 2. Load every file first: a malformed one stops the run before any API call or write.
-  const source = await load(project.sourcePath, config.source.type);
-  const sourceLanguageFiles = await loadOutputs(config.sourceLanguage);
-  const targetFiles = new Map<string, LoadedFile[]>();
-  for (const language of options.languages ?? config.targetLanguages) {
-    targetFiles.set(language, await loadOutputs(language));
+  // 1–3. Scan, load and plan every catalog first: a malformed file stops the run before any API call or write.
+  const catalogs: CatalogPlan[] = [];
+  for (const catalog of config.catalogs) {
+    catalogs.push(await planCatalog(run, catalog, options.languages ?? config.targetLanguages));
   }
 
-  // 3. Plan
-  const sourceSync = addMissingSourceKeys(source.document.entries, scan.keys.keys());
-  const sourceEntries = new Map(sourceSync.entries.map((entry) => [entry.key, entry]));
-  if (sourceSync.added.length > 0) {
-    log.info(`${plural(sourceSync.added.length, "new key")} for ${display(source.path)}`);
-  }
-  if (config.source.type === "xml" || config.outputs.some((output) => output.type === "xml")) {
-    assertAndroidResourceNames(sourceSync.entries.map((entry) => entry.key));
-  }
-
-  const plans: LanguagePlan[] = [...targetFiles].map(([language, files]) => {
-    const existing = mergeEntries(files.map((file) => file.document.entries));
-    return { language, files, existing, missing: findMissingTranslations(sourceSync.entries, existing) };
-  });
-
-  // 4. Translate
-  const codeFor = (key: string) => {
-    const snippets = scan.keys.get(key)?.snippets;
-    return snippets && snippets.length > 0 ? snippets : undefined;
+  // 4. Translate, with one set of services for every catalog.
+  const shared: { services?: Promise<TranslationServices> } = {};
+  const translationDeps: SyncDependencies = {
+    logger: log,
+    createTranslationServices: () => (shared.services ??= deps.createTranslationServices()),
   };
-  const translation = await translateMissing(plans, config.sourceLanguage, sourceEntries, codeFor, deps);
+  const translations: TranslationRun[] = [];
+  for (const catalog of catalogs) {
+    const codeFor = (key: string) => {
+      const snippets = catalog.scan.keys.get(key)?.snippets;
+      return snippets && snippets.length > 0 ? snippets : undefined;
+    };
+    translations.push(await translateMissing(catalog.languages, config.sourceLanguage, catalog.sourceEntries, codeFor, translationDeps));
+  }
+  if (!shared.services) log.info("All translations are up to date");
 
   // 5. Write
   const writes: Array<{ file: LoadedFile; document: LocalizationDocument }> = [];
-  if (sourceSync.added.length > 0) {
-    const entries = orderSourceEntries(source.document.entries, sourceSync.entries);
-    writes.push({ file: source, document: withFileExtras(entries, source.document) });
-  }
-  for (const file of sourceLanguageFiles) {
-    writes.push({ file, document: buildSourceLanguageDocument(file.document, sourceSync.entries) });
-  }
-  for (const plan of plans) {
-    const translated = translation.texts.get(plan.language) ?? new Map<string, string>();
-    for (const file of plan.files) {
-      writes.push({ file, document: buildTargetDocument(file.document, plan.existing, translated, sourceEntries) });
+  catalogs.forEach(({ source, sourceLanguageFiles, sourceSync, sourceEntries, languages }, index) => {
+    if (sourceSync.added.length > 0) {
+      const entries = orderSourceEntries(source.document.entries, sourceSync.entries);
+      writes.push({ file: source, document: withFileExtras(entries, source.document) });
     }
-  }
+    for (const file of sourceLanguageFiles) {
+      writes.push({ file, document: buildSourceLanguageDocument(file.document, sourceSync.entries) });
+    }
+    for (const plan of languages) {
+      const translated = translations[index].texts.get(plan.language) ?? new Map<string, string>();
+      for (const file of plan.files) {
+        writes.push({ file, document: buildTargetDocument(file.document, plan.existing, translated, sourceEntries) });
+      }
+    }
+  });
 
   const files: FileReport[] = [];
   for (const { file, document } of writes) {
@@ -127,21 +122,99 @@ export async function runSync(project: Project, options: SyncOptions, deps: Sync
     if (status !== "unchanged") {
       if (!options.dryRun) await writeTextFile(file.path, content);
       const verb = status === "created" ? ["Created", "Would create"] : ["Updated", "Would update"];
-      log.info(`${verb[options.dryRun ? 1 : 0]} ${display(file.path)}`);
+      log.info(`${verb[options.dryRun ? 1 : 0]} ${run.display(file.path)}`);
     }
-    files.push({ path: display(file.path), status });
+    files.push({ path: run.display(file.path), status });
   }
 
   return {
     dryRun: options.dryRun,
-    scannedFiles: scan.fileCount,
-    keysInCode: scan.keys.size,
-    addedSourceKeys: sourceSync.added,
-    languages: translation.reports,
+    scannedFiles: catalogs.reduce((sum, catalog) => sum + catalog.scan.fileCount, 0),
+    keysInCode: catalogs.reduce((sum, catalog) => sum + catalog.scan.keys.size, 0),
+    addedSourceKeys: catalogs.flatMap((catalog) => catalog.sourceSync.added),
+    languages: mergeLanguageReports(translations.map((translation) => translation.reports)),
     files,
-    ai: translation.ai,
+    ai: shared.services ? (await shared.services).aiUsage() : [],
     warnings,
   };
+}
+
+async function planCatalog(run: RunContext, catalog: CatalogConfig, languages: readonly string[]): Promise<CatalogPlan> {
+  const { project, log } = run;
+  const sourcePath = sourcePathFor(project, catalog);
+  const load = (path: string, type: FileType) => loadFile(path, type, run.display, run.warn);
+  const loadOutputs = async (language: string): Promise<LoadedFile[]> => {
+    const files: LoadedFile[] = [];
+    for (const output of catalog.outputs) {
+      const path = outputPathFor(project, output, language);
+      // The source file is updated separately.
+      if (path !== sourcePath) files.push(await load(path, output.type));
+    }
+    return files;
+  };
+
+  // 1. Scan
+  const scan = await scanSourceCode({
+    rootDir: project.rootDir,
+    include: catalog.include,
+    exclude: catalog.exclude,
+    pattern: catalog.extractPattern,
+    keyReplacements: catalog.keyReplacements,
+    snippets: project.config.context.codeSnippets,
+  });
+  log.info(`Scanned ${plural(scan.fileCount, "file")} for ${run.display(sourcePath)}, found ${plural(scan.keys.size, "key")}`);
+  for (const skipped of scan.skipped) run.warn(`${skipped.file}:${skipped.line}: skipped ${skipped.reason}`);
+  for (const { file, error } of scan.unreadable) run.warn(`${file}: could not be read (${error})`);
+
+  // 2. Load
+  const source = await load(sourcePath, catalog.source.type);
+  const sourceLanguageFiles = await loadOutputs(project.config.sourceLanguage);
+  const targetFiles = new Map<string, LoadedFile[]>();
+  for (const language of languages) {
+    targetFiles.set(language, await loadOutputs(language));
+  }
+
+  // 3. Plan
+  const sourceSync = addMissingSourceKeys(source.document.entries, scan.keys.keys());
+  if (sourceSync.added.length > 0) {
+    log.info(`${plural(sourceSync.added.length, "new key")} for ${run.display(source.path)}`);
+  }
+  if (catalog.source.type === "xml" || catalog.outputs.some((output) => output.type === "xml")) {
+    assertAndroidResourceNames(sourceSync.entries.map((entry) => entry.key));
+  }
+
+  return {
+    scan,
+    source,
+    sourceLanguageFiles,
+    sourceSync,
+    sourceEntries: new Map(sourceSync.entries.map((entry) => [entry.key, entry])),
+    languages: [...targetFiles].map(([language, files]) => {
+      const existing = mergeEntries(files.map((file) => file.document.entries));
+      return { language, files, existing, missing: findMissingTranslations(sourceSync.entries, existing) };
+    }),
+  };
+}
+
+// Every catalog reports the same languages; the summary counts them together.
+function mergeLanguageReports(catalogs: readonly LanguageReport[][]): LanguageReport[] {
+  const merged = new Map<string, LanguageReport>();
+  for (const report of catalogs.flat()) {
+    const current = merged.get(report.language);
+    if (!current) {
+      merged.set(report.language, { ...report, byProvider: { ...report.byProvider }, failed: [...report.failed], refinementSkipped: [...report.refinementSkipped] });
+      continue;
+    }
+    current.missing += report.missing;
+    current.translated += report.translated;
+    current.adjustedByAi += report.adjustedByAi;
+    for (const [provider, count] of Object.entries(report.byProvider)) {
+      current.byProvider[provider] = (current.byProvider[provider] ?? 0) + count;
+    }
+    current.failed.push(...report.failed);
+    current.refinementSkipped.push(...report.refinementSkipped);
+  }
+  return [...merged.values()];
 }
 
 async function loadFile(
@@ -178,7 +251,6 @@ type FinalOutcome =
 interface TranslationRun {
   reports: LanguageReport[];
   texts: Map<string, Map<string, string>>;
-  ai: SyncReport["ai"];
 }
 
 function assertAndroidResourceNames(keys: readonly string[]): void {
@@ -209,10 +281,7 @@ async function translateMissing(
   const texts = new Map<string, Map<string, string>>();
 
   const pending = plans.filter((plan) => plan.missing.length > 0);
-  if (pending.length === 0) {
-    log.info("All translations are up to date");
-    return { reports: [...reports.values()], texts, ai: [] };
-  }
+  if (pending.length === 0) return { reports: [...reports.values()], texts };
 
   const services = await deps.createTranslationServices();
 
@@ -296,7 +365,7 @@ async function translateMissing(
     else log.success(summary);
   }
 
-  return { reports: [...reports.values()], texts, ai: services.aiUsage() };
+  return { reports: [...reports.values()], texts };
 }
 
 function combine(result: ChainResult, refinement: RefineOutcome | undefined): FinalOutcome {
