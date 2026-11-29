@@ -1,4 +1,9 @@
-import { decodeStringLiteral, hasTemplateInterpolation } from "./literal.js";
+import { decodeStringLiteral, hasSwiftInterpolation, hasTemplateInterpolation } from "./literal.js";
+
+export interface KeyReplacement {
+  pattern: string;
+  replacement: string;
+}
 
 export interface FoundKey {
   key: string;
@@ -18,10 +23,12 @@ export interface Extraction {
 }
 
 // The key comes from a named group "key" if the pattern has one, otherwise from the first capture group that matched.
-export function extractKeys(content: string, pattern: string | RegExp): Extraction {
+// Replacements see the key as written in the code, so they can turn the code's interpolation into a placeholder.
+export function extractKeys(content: string, pattern: string | RegExp, replacements: readonly KeyReplacement[] = []): Extraction {
   const source = typeof pattern === "string" ? pattern : pattern.source;
   const flags = typeof pattern === "string" ? "" : pattern.flags;
   const regex = new RegExp(source, mergeFlags(flags, "gd"));
+  const rewrites = replacements.map((rule) => ({ search: new RegExp(rule.pattern, "g"), replacement: rule.replacement }));
   const positionAt = createPositionLookup(content);
 
   const keys: FoundKey[] = [];
@@ -32,12 +39,17 @@ export function extractKeys(content: string, pattern: string | RegExp): Extracti
     if (!group) continue;
 
     const { line, column } = positionAt(group.start);
-    if (content[group.start - 1] === "`" && hasTemplateInterpolation(group.value)) {
-      skipped.push({ text: group.value, line, reason: "template literal with ${…} is not a static key" });
+    const raw = rewrites.reduce((text, { search, replacement }) => text.replace(search, replacement), group.value);
+    if (content[group.start - 1] === "`" && hasTemplateInterpolation(raw)) {
+      skipped.push({ text: raw, line, reason: "template literal with ${…} is not a static key" });
+      continue;
+    }
+    if (hasSwiftInterpolation(raw)) {
+      skipped.push({ text: raw, line, reason: "string interpolation \\(…) is not a static key" });
       continue;
     }
 
-    const key = decodeStringLiteral(group.value);
+    const key = decodeStringLiteral(raw);
     if (key.trim() === "") continue;
     keys.push({ key, line, column });
   }

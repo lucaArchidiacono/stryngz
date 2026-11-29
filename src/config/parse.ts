@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { configSchema, type Config } from "./schema.js";
+import { configSchemaFor, type Config } from "./schema.js";
 
 export class ConfigError extends Error {
   constructor(
@@ -15,7 +15,7 @@ export function parseConfig(raw: unknown, file?: string): Config {
   const legacy = findLegacyProblems(raw);
   if (legacy.length > 0) throw new ConfigError(legacy, file);
 
-  const result = configSchema.safeParse(raw);
+  const result = configSchemaFor(raw).safeParse(raw);
   if (!result.success) throw new ConfigError(result.error.issues.map(formatIssue), file);
   return result.data;
 }

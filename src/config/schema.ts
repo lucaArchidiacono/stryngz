@@ -96,60 +96,145 @@ const output = z.strictObject({
     .optional(),
 });
 
-export const configSchema = z
-  .strictObject({
-    $schema: z.string().optional(),
-    sourceLanguage: languageCode,
-    targetLanguages: z.array(languageCode).min(1, "must list at least one language"),
-    source: z.strictObject({ path: z.string().min(1), type: fileType }),
-    outputs: z.array(output).min(1, "must contain at least one output"),
-    include: z.array(z.string().min(1)).min(1, "must contain at least one glob pattern"),
-    exclude: z.array(z.string()).default(DEFAULT_EXCLUDE),
-    extractPattern: z
-      .string()
-      .superRefine((pattern, ctx) => {
-        const problem = validateExtractPattern(pattern);
-        if (problem) ctx.addIssue({ code: "custom", message: problem });
-      })
-      .default(DEFAULT_EXTRACT_PATTERN),
-    translations: z.array(translationProvider).min(1, "must contain at least one translation provider"),
-    refiner: refiner.optional(),
-    context: context.prefault({}),
-  })
-  .superRefine((config, ctx) => {
-    const source = canonicalLanguage(config.sourceLanguage);
-    const seen = new Set<string>();
-    config.targetLanguages.forEach((language, index) => {
-      const canonical = canonicalLanguage(language);
-      if (canonical === source) {
-        ctx.addIssue({ code: "custom", path: ["targetLanguages", index], message: `"${language}" is the source language` });
-      } else if (seen.has(canonical)) {
-        ctx.addIssue({ code: "custom", path: ["targetLanguages", index], message: `"${language}" is listed twice` });
-      }
-      seen.add(canonical);
-    });
+const keyReplacement = z.strictObject({
+  pattern: z.string().refine((pattern) => {
+    try {
+      new RegExp(pattern, "g");
+      return true;
+    } catch {
+      return false;
+    }
+  }, "is not a valid regular expression"),
+  replacement: z.string(),
+});
 
-    const paths = new Set<string>();
-    config.outputs.forEach((entry, index) => {
-      const path = normalize(entry.path);
-      if (paths.has(path)) {
-        ctx.addIssue({ code: "custom", path: ["outputs", index, "path"], message: "is used by more than one output" });
-      }
-      paths.add(path);
+// A catalog is one set of keys: the code they are found in and the files they are written to.
+const catalogShape = {
+  source: z.strictObject({ path: z.string().min(1), type: fileType }),
+  outputs: z.array(output).min(1, "must contain at least one output"),
+  include: z.array(z.string().min(1)).min(1, "must contain at least one glob pattern"),
+  exclude: z.array(z.string()).default(DEFAULT_EXCLUDE),
+  extractPattern: z
+    .string()
+    .superRefine((pattern, ctx) => {
+      const problem = validateExtractPattern(pattern);
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    })
+    .default(DEFAULT_EXTRACT_PATTERN),
+  // Applied in order to each key as written in the code, before its escapes are decoded.
+  keyReplacements: z.array(keyReplacement).default([]),
+};
 
-      const sourceLanguagePath = normalize(outputPathTemplate(entry, config.sourceLanguage, config.sourceLanguage));
-      if (sourceLanguagePath === normalize(config.source.path) && entry.type !== config.source.type) {
+const catalog = z.strictObject(catalogShape);
+
+const sharedShape = {
+  $schema: z.string().optional(),
+  sourceLanguage: languageCode,
+  targetLanguages: z.array(languageCode).min(1, "must list at least one language"),
+  translations: z.array(translationProvider).min(1, "must contain at least one translation provider"),
+  refiner: refiner.optional(),
+  context: context.prefault({}),
+};
+
+const sharedConfig = z.strictObject(sharedShape);
+
+export type CatalogConfig = z.output<typeof catalog>;
+export type Config = z.output<typeof sharedConfig> & { catalogs: CatalogConfig[] };
+
+interface PlacedCatalog {
+  catalog: CatalogConfig;
+  // Where the catalog's options are in the config file, for error messages.
+  path: PropertyKey[];
+}
+
+function checkLanguagesAndFiles(sourceLanguage: string, targetLanguages: string[], catalogs: PlacedCatalog[], ctx: z.RefinementCtx): void {
+  const source = canonicalLanguage(sourceLanguage);
+  const seen = new Set<string>();
+  targetLanguages.forEach((language, index) => {
+    const canonical = canonicalLanguage(language);
+    if (canonical === source) {
+      ctx.addIssue({ code: "custom", path: ["targetLanguages", index], message: `"${language}" is the source language` });
+    } else if (seen.has(canonical)) {
+      ctx.addIssue({ code: "custom", path: ["targetLanguages", index], message: `"${language}" is listed twice` });
+    }
+    seen.add(canonical);
+  });
+
+  const sources = new Set<string>();
+  for (const { catalog: entry, path: at } of catalogs) {
+    const path = normalize(entry.source.path);
+    if (sources.has(path)) {
+      ctx.addIssue({ code: "custom", path: [...at, "source", "path"], message: "is the source of more than one catalog" });
+    }
+    sources.add(path);
+  }
+
+  const outputs = new Set<string>();
+  for (const { catalog: entry, path: at } of catalogs) {
+    const ownSource = normalize(entry.source.path);
+    entry.outputs.forEach((output, index) => {
+      const path = normalize(output.path);
+      if (outputs.has(path)) {
+        ctx.addIssue({ code: "custom", path: [...at, "outputs", index, "path"], message: "is used by more than one output" });
+      }
+      outputs.add(path);
+
+      const sourceLanguagePath = normalize(outputPathTemplate(output, sourceLanguage, sourceLanguage));
+      if (sourceLanguagePath === ownSource && output.type !== entry.source.type) {
         ctx.addIssue({
           code: "custom",
-          path: ["outputs", index, "type"],
-          message: `resolves to the source file for "${config.sourceLanguage}" but has type "${entry.type}" instead of "${config.source.type}"`,
+          path: [...at, "outputs", index, "type"],
+          message: `resolves to the source file for "${sourceLanguage}" but has type "${output.type}" instead of "${entry.source.type}"`,
+        });
+      } else if (sourceLanguagePath !== ownSource && sources.has(sourceLanguagePath)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...at, "outputs", index, "path"],
+          message: `resolves to the source file of another catalog for "${sourceLanguage}"`,
         });
       }
     });
-  });
+  }
+}
 
-export type Config = z.output<typeof configSchema>;
-export type OutputConfig = Config["outputs"][number];
+// One catalog whose options sit at the top level, as `stryngz init` writes it.
+const singleCatalogConfig = z
+  .strictObject({ ...sharedShape, ...catalogShape })
+  .superRefine((config, ctx) => checkLanguagesAndFiles(config.sourceLanguage, config.targetLanguages, [{ catalog: config, path: [] }], ctx))
+  .transform(({ source, outputs, include, exclude, extractPattern, keyReplacements, ...shared }): Config => ({
+    ...shared,
+    catalogs: [{ source, outputs, include, exclude, extractPattern, keyReplacements }],
+  }));
+
+const setInCatalogs = z.never({ error: 'set it in each entry of "catalogs"' }).optional();
+
+const catalogsConfig = z
+  .strictObject({
+    ...sharedShape,
+    catalogs: z.array(catalog).min(1, "must contain at least one catalog"),
+    source: setInCatalogs,
+    outputs: setInCatalogs,
+    include: setInCatalogs,
+    exclude: setInCatalogs,
+    extractPattern: setInCatalogs,
+    keyReplacements: setInCatalogs,
+  })
+  .superRefine((config, ctx) =>
+    checkLanguagesAndFiles(
+      config.sourceLanguage,
+      config.targetLanguages,
+      config.catalogs.map((entry, index) => ({ catalog: entry, path: ["catalogs", index] })),
+      ctx,
+    ),
+  )
+  .transform((config): Config => config);
+
+export function configSchemaFor(raw: unknown): typeof singleCatalogConfig | typeof catalogsConfig {
+  const usesCatalogs = raw !== null && typeof raw === "object" && "catalogs" in raw;
+  return usesCatalogs ? catalogsConfig : singleCatalogConfig;
+}
+
+export type OutputConfig = CatalogConfig["outputs"][number];
 export type TranslationProviderConfig = Config["translations"][number];
 export type DeepLConfig = Extract<TranslationProviderConfig, { provider: "deepl" }>;
 export type OpenRouterTranslatorConfig = Extract<TranslationProviderConfig, { provider: "openrouter" }>;

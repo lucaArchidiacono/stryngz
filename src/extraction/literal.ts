@@ -78,6 +78,16 @@ export function decodeStringLiteral(raw: string): string {
   return out;
 }
 
+// Swift's \(…): no other supported language has a valid \( escape, so it always means interpolation.
+export function hasSwiftInterpolation(raw: string): boolean {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] !== "\\") continue;
+    if (raw[i + 1] === "(") return true;
+    i++;
+  }
+  return false;
+}
+
 export function hasTemplateInterpolation(raw: string): boolean {
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "\\") {

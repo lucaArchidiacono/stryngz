@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Stryngz is a CLI that extracts translation keys from source code (`_("key")` by default), keeps a source localization file in sync, and translates missing strings into every target language. Machine translation (DeepL, Google Translate) does the bulk work; an optional AI refiner on OpenRouter reviews the results using the project context from `stryngz.config.json` and the code around each string. Supported file formats: iOS `.strings`, flat `.json` and Android `strings.xml`.
+Stryngz is a CLI that extracts translation keys from source code (`_("key")` by default), keeps a source localization file in sync, and translates missing strings into every target language. Machine translation (DeepL, Google Translate) does the bulk work; an optional AI refiner on OpenRouter reviews the results using the project context from `stryngz.config.json` and the code around each string. Supported file formats: iOS `.strings`, flat `.json` and Android `strings.xml`. A config describes one catalog (a set of keys with its source file, outputs and extraction) at the top level, or several in `catalogs`.
 
 ## Tech Stack
 
@@ -23,6 +23,8 @@ The design rule is **pure core, thin shell**: parsing, planning and prompt build
 ```
 scan → load → plan → translate (chain → refine) → write
 ```
+
+Stages 1–3 run for every catalog before stage 4 starts, so a broken file in any catalog stops the run before an API call; stage 4 creates the services once for all catalogs.
 
 1. **scan**: find keys in the source code and keep the code around them (`extraction/`)
 2. **load**: read the source file and every output file. A parse error stops the run here, before any API call and before anything is written.
@@ -90,7 +92,7 @@ src/
 │   ├── summary.ts            # report formatting (pure)
 │   └── commands/             # sync, init, models
 ├── config/
-│   ├── schema.ts             # Zod schema = config types + validation
+│   ├── schema.ts             # Zod schema = config types + validation; both layouts become Config.catalogs
 │   ├── parse.ts              # parseConfig(), error formatting, 1.x migration hints
 │   ├── load.ts               # find/load config, resolve paths (Project)
 │   ├── paths.ts              # {lang}, {lang:android}, sourceLanguagePath (pure)
@@ -98,7 +100,7 @@ src/
 ├── extraction/
 │   ├── pattern.ts            # default pattern, pattern validation
 │   ├── literal.ts            # decode source-code string literals
-│   ├── extract.ts            # extractKeys(content, pattern) (pure)
+│   ├── extract.ts            # extractKeys(content, pattern, keyReplacements) (pure)
 │   ├── snippet.ts            # code around each match; merged rendering for prompts (pure)
 │   └── scan.ts               # glob + read files
 ├── formats/
@@ -133,6 +135,8 @@ src/
 - `outputs[].path` needs `{lang}` (the code as configured) or `{lang:android}` (Android qualifier: `pt-BR` → `pt-rBR`, `zh-Hans` → `b+zh+Hans`, `he` → `iw`).
 - `outputs[].sourceLanguagePath` replaces `path` for the source language. Android uses it for the default `values/` folder; when it is the source file itself, nothing extra is written.
 - `context.glossary`: a list of `{ "term": "Startseite", "note": "the Home tab", "translations": { "en": "Home", "fr": "Accueil" } }`; `note` says which sense of the term is meant. The AI gets every entry with a translation for its target language (an entry for `de` also covers `de-CH`), not only terms found in a string, so compounds and inflected forms stay covered. DeepL and Google Translate ignore it. A top-level `glossary` (1.3) is rejected with a hint to move it.
+- `catalogs`: each entry has its own `source`, `outputs`, `include`, `exclude`, `extractPattern` and `keyReplacements`; languages, providers, refiner and context are shared. Without `catalogs` these options sit at the top level, and `parseConfig` turns them into one catalog. Sources and outputs must not be shared between catalogs.
+- `keyReplacements`: `{ "pattern", "replacement" }` regular expressions, applied in order to the key as written in the code and before `decodeStringLiteral`, so they can turn an interpolation like Swift's `\(\.$target)` into `${target}`. A key that still contains `${…}` (backtick literal) or `\(` afterwards is skipped with a warning.
 - `context.codeSnippets`: `{ "linesAround": 5, "maxPerString": 2 }` by default. **The snippets are sent to the AI provider (OpenRouter)**; set `linesAround` to `0` to send no source code.
 
 Android project (`stryngz init --android` writes this layout):
@@ -162,6 +166,8 @@ Android project (`stryngz init --android` writes this layout):
 | Scenario | Behavior |
 |----------|----------|
 | Source file doesn't exist | Created when keys are found |
+| Several catalogs | Each one scans its own files and writes its own source and outputs; the summary counts them together |
+| Key with interpolation (`` `Hi ${name}` ``, Swift `"Hi \(name)"`) | Skipped with a warning, unless `keyReplacements` turns it into a placeholder |
 | Key in code but not in source | Added to source (value = key) |
 | Key in source but not in target, or empty in target | Translated and added |
 | Key only in target (stale) | Kept |

@@ -43,6 +43,25 @@ describe("extractKeys with a custom pattern", () => {
   });
 });
 
+describe("extractKeys with key replacements", () => {
+  const pattern = String.raw`(?:Summary|LocalizedStringResource)\(\s*"((?:[^"\\\n]|\\.)*)"`;
+  const replacements = [
+    { pattern: String.raw`\\\((?:\\\.\$|\.)(\w+)\)`, replacement: "${$1}" },
+    { pattern: String.raw`\\\(placeholder:\s*\.int\)`, replacement: "%lld" },
+  ];
+
+  it("rewrites the key as written in the code, then decodes its escapes", () => {
+    const code = String.raw`Summary("\(\.$target) in \"\(.applicationName)\" öffnen") LocalizedStringResource("\(placeholder: .int) Orte")`;
+    expect(extractKeys(code, pattern, replacements).keys.map((found) => found.key)).toEqual(['${target} in "${applicationName}" öffnen', "%lld Orte"]);
+  });
+
+  it("skips Swift interpolation that no replacement turned into a placeholder, but not an escaped backslash", () => {
+    const result = extractKeys(String.raw`Summary("Hallo \(name)") Summary("C:\\(x)")`, pattern, replacements);
+    expect(result.keys.map((found) => found.key)).toEqual([String.raw`C:\(x)`]);
+    expect(result.skipped).toEqual([{ text: String.raw`Hallo \(name)`, line: 1, reason: expect.stringContaining("interpolation") }]);
+  });
+});
+
 describe("validateExtractPattern", () => {
   it("rejects invalid regular expressions and patterns without a capture group", () => {
     expect(validateExtractPattern(DEFAULT_EXTRACT_PATTERN)).toBeUndefined();

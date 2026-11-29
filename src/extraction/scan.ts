@@ -2,7 +2,7 @@ import { relative } from "node:path";
 import { glob } from "glob";
 import { mapWithConcurrency } from "../utils/concurrency.js";
 import { readTextFile } from "../utils/fs.js";
-import { extractKeys, type FoundKey, type SkippedMatch } from "./extract.js";
+import { extractKeys, type FoundKey, type KeyReplacement, type SkippedMatch } from "./extract.js";
 import { buildSnippets, type CodeSnippet } from "./snippet.js";
 
 export interface KeyUsage {
@@ -23,6 +23,7 @@ export interface CodeScanOptions {
   include: string[];
   exclude: string[];
   pattern: string;
+  keyReplacements?: readonly KeyReplacement[];
   snippets?: { linesAround: number; maxPerString: number };
 }
 
@@ -40,7 +41,7 @@ export async function scanSourceCode(options: CodeScanOptions): Promise<CodeScan
     const file = relative(options.rootDir, absolutePath);
     try {
       const content = (await readTextFile(absolutePath)) ?? "";
-      const extraction = extractKeys(content, options.pattern);
+      const extraction = extractKeys(content, options.pattern, options.keyReplacements);
       const snippets = maxSnippets > 0 ? snippetsByKey(file, content, extraction.keys, options.snippets!.linesAround, maxSnippets) : undefined;
       return { file, extraction, snippets };
     } catch (error) {
