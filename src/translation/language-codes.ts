@@ -9,6 +9,8 @@ function parseCode(code: string): ParsedCode {
 }
 
 const TRADITIONAL_CHINESE = ["hant", "tw", "hk", "mo"];
+// No provider knows Serbo-Croatian and Google answers "sh" in Cyrillic Serbian; Bosnian and Croatian are its Latin-script standards.
+const SERBO_CROATIAN = "sh";
 const BRITISH_ENGLISH = ["gb", "uk", "au", "nz", "ie", "za", "in"];
 const LATIN_AMERICA = [
   "419", "mx", "ar", "co", "cl", "pe", "ve", "ec", "gt", "cu", "bo", "do",
@@ -45,6 +47,8 @@ export function deepLTargetCandidates(code: string): string[] {
     case "no":
     case "nb":
       return ["NB"];
+    case SERBO_CROATIAN:
+      return ["BS", "HR"];
     default:
       return [language.toUpperCase()];
   }
@@ -66,6 +70,8 @@ export function googleLanguageCandidates(code: string): string[] {
       return ["no"];
     case "fil":
       return ["tl"];
+    case SERBO_CROATIAN:
+      return ["bs", "hr"];
     default:
       return [language];
   }
@@ -73,6 +79,8 @@ export function googleLanguageCandidates(code: string): string[] {
 
 export function languageName(code: string): string {
   const normalized = code.replace(/_/g, "-");
+  // Node's ICU names "sh" after its canonical form "sr-Latn": Serbian (Latin).
+  if (parseCode(normalized).language === SERBO_CROATIAN) return "Serbo-Croatian";
   try {
     const name = new Intl.DisplayNames(["en"], { type: "language" }).of(normalized);
     if (name && name.toLowerCase() !== normalized.toLowerCase()) return name;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deepLTargetCandidates, googleLanguageCandidates, toDeepLSourceLanguage } from "../../src/translation/language-codes.js";
+import { deepLTargetCandidates, googleLanguageCandidates, languageName, toDeepLSourceLanguage } from "../../src/translation/language-codes.js";
 import { LanguageResolver } from "../../src/translation/language-resolver.js";
 import { TranslatorError } from "../../src/translation/types.js";
 
@@ -14,6 +14,7 @@ describe("DeepL language codes", () => {
     ["zh-TW", ["ZH-HANT"]],
     ["es-MX", ["ES-419", "ES"]],
     ["no", ["NB"]],
+    ["sh", ["BS", "HR"]],
   ])("maps target %s to %j", (code, expected) => {
     expect(deepLTargetCandidates(code)).toEqual(expected);
   });
@@ -30,8 +31,15 @@ describe("Google Translate language codes", () => {
     ["zh-Hant", ["zh-TW"]],
     ["pt-PT", ["pt-PT", "pt"]],
     ["nb", ["no"]],
+    ["sh", ["bs", "hr"]],
   ])("maps %s to %j", (code, expected) => {
     expect(googleLanguageCandidates(code)).toEqual(expected);
+  });
+});
+
+describe("languageName", () => {
+  it("names sh Serbo-Croatian, not Serbian", () => {
+    expect(languageName("sh")).toBe("Serbo-Croatian");
   });
 });
 
