@@ -1,6 +1,6 @@
 {
   "name": "stryngz",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "CLI tool for extracting, syncing, and translating localization strings",
   "type": "module",
   "bin": {
